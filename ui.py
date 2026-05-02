@@ -1,0 +1,405 @@
+"""
+ui.py — Class UI/HUD: thanh HP, XP, level, minimap, damage numbers, menu buttons.
+"""
+
+import pygame
+import math
+from settings import (
+    SCREEN_WIDTH, SCREEN_HEIGHT, TILE_SIZE,
+    COL_HP_BAR, COL_HP_BG, COL_XP_BAR, COL_XP_BG,
+    COL_UI_BORDER, COL_TEXT, COL_TEXT_SHADOW, COL_GOLD,
+    COL_WHITE, COL_BLACK, COL_FOG,
+    MINIMAP_SIZE, MINIMAP_MARGIN, WORLD_WIDTH, WORLD_HEIGHT,
+)
+from utils import draw_text
+
+
+class DamageNumber:
+    """Số damage popup bay lên rồi biến mất."""
+
+    def __init__(self, x, y, text, color=(255, 80, 80)):
+        self.x = x
+        self.y = y
+        self.text = str(text)
+        self.color = color
+        self.timer = 0
+        self.duration = 800
+        self.alive = True
+
+    def update(self, dt_ms):
+        self.timer += dt_ms
+        self.y -= 0.8
+        if self.timer >= self.duration:
+            self.alive = False
+
+    def render(self, surface, camera, font):
+        if not self.alive:
+            return
+        sx, sy = camera.apply(self.x, self.y)
+        progress = self.timer / self.duration
+        alpha = int(255 * (1 - progress))
+        scale = 1 + progress * 0.3
+        text_surf = font.render(self.text, True, self.color)
+        w = int(text_surf.get_width() * scale)
+        h = int(text_surf.get_height() * scale)
+        if w > 0 and h > 0:
+            scaled = pygame.transform.scale(text_surf, (w, h))
+            alpha_surf = pygame.Surface((w, h), pygame.SRCALPHA)
+            alpha_surf.blit(scaled, (0, 0))
+            alpha_surf.set_alpha(alpha)
+            surface.blit(alpha_surf, (sx - w // 2, sy - h // 2))
+
+
+class MenuButton:
+    """Nút menu có hover, click animation, glow."""
+
+    def __init__(self, x, y, width, height, text, action_id,
+                 color=(50, 120, 180), sub_text=None, enabled=True):
+        self.rect = pygame.Rect(x - width // 2, y - height // 2, width, height)
+        self.text = text
+        self.sub_text = sub_text
+        self.action_id = action_id
+        self.color = color
+        self.enabled = enabled
+        self.hovered = False
+        self.click_anim = 0
+        self.hover_anim = 0
+
+    def update(self, dt_ms, mouse_pos):
+        self.hovered = self.enabled and self.rect.collidepoint(mouse_pos)
+        target = 1.0 if self.hovered else 0.0
+        speed = dt_ms / 150
+        if self.hover_anim < target:
+            self.hover_anim = min(target, self.hover_anim + speed)
+        else:
+            self.hover_anim = max(target, self.hover_anim - speed)
+        if self.click_anim > 0:
+            self.click_anim = max(0, self.click_anim - dt_ms / 200)
+
+    def handle_click(self, mouse_pos):
+        if self.enabled and self.rect.collidepoint(mouse_pos):
+            self.click_anim = 1.0
+            return self.action_id
+        return None
+
+    def render(self, surface, font_main, font_sub=None):
+        r = self.rect
+        h = self.hover_anim
+
+        if not self.enabled:
+            bg_color = (35, 35, 45)
+            border_color = (55, 55, 65)
+            text_color = (80, 75, 70)
+        else:
+            base_r, base_g, base_b = self.color
+            bg_color = (
+                int(20 + h * base_r * 0.4),
+                int(22 + h * base_g * 0.4),
+                int(32 + h * base_b * 0.3),
+            )
+            border_color = (
+                int(60 + h * base_r * 0.6),
+                int(65 + h * base_g * 0.6),
+                int(80 + h * base_b * 0.5),
+            )
+            text_color = (
+                int(180 + h * 60),
+                int(175 + h * 60),
+                int(165 + h * 70),
+            )
+
+        scale_offset = int(self.click_anim * 3)
+        draw_rect = pygame.Rect(
+            r.x + scale_offset, r.y + scale_offset,
+            r.width - scale_offset * 2, r.height - scale_offset * 2,
+        )
+
+        btn_surf = pygame.Surface((draw_rect.width, draw_rect.height), pygame.SRCALPHA)
+        btn_surf.fill((*bg_color, 200 + int(h * 40)))
+        surface.blit(btn_surf, draw_rect.topleft)
+
+        border_w = 2 if self.hovered else 1
+        pygame.draw.rect(surface, border_color, draw_rect, border_w, border_radius=8)
+
+        if h > 0.05 and self.enabled:
+            glow = pygame.Surface((draw_rect.width + 20, draw_rect.height + 20), pygame.SRCALPHA)
+            glow_alpha = int(30 * h)
+            pygame.draw.rect(glow, (*self.color, glow_alpha),
+                             (0, 0, glow.get_width(), glow.get_height()),
+                             border_radius=12)
+            surface.blit(glow, (draw_rect.x - 10, draw_rect.y - 10))
+
+        cx = draw_rect.centerx
+        # Chỉ dùng layout 2 dòng khi sub_text thực sự có nội dung
+        has_sub = self.sub_text is not None and len(self.sub_text) > 0
+        if has_sub and font_sub:
+            draw_text(surface, self.text, cx, draw_rect.centery - 8,
+                      font_main, text_color, center=True)
+            sub_color = (220, 200, 100) if self.enabled else tuple(max(0, c - 30) for c in text_color)
+            draw_text(surface, self.sub_text, cx, draw_rect.centery + 12,
+                      font_sub, sub_color, center=True)
+        else:
+            draw_text(surface, self.text, cx, draw_rect.centery,
+                      font_main, text_color, center=True)
+
+
+class UI:
+    """HUD overlay: HP, XP, level, minimap."""
+
+    def __init__(self):
+        self.damage_numbers = []
+        self.font_title = None
+        self.font_large = None
+        self.font_medium = None
+        self.font_small = None
+        self.notification_text = ""
+        self.notification_timer = 0
+
+    def init_fonts(self):
+        self.font_title = pygame.font.SysFont("Segoe UI", 48, bold=True)
+        self.font_large = pygame.font.SysFont("Segoe UI", 28, bold=True)
+        self.font_medium = pygame.font.SysFont("Segoe UI", 20, bold=True)
+        self.font_small = pygame.font.SysFont("Segoe UI", 16)
+
+    def add_damage_number(self, x, y, damage, color=(255, 80, 80)):
+        self.damage_numbers.append(DamageNumber(x, y, damage, color))
+
+    def show_notification(self, text, duration=2000):
+        self.notification_text = text
+        self.notification_timer = duration
+
+    def update(self, dt_ms):
+        for dn in self.damage_numbers:
+            dn.update(dt_ms)
+        self.damage_numbers = [d for d in self.damage_numbers if d.alive]
+        if self.notification_timer > 0:
+            self.notification_timer -= dt_ms
+
+    def render(self, surface, camera, player, fog, monsters):
+        """Render toàn bộ HUD."""
+        self._render_hp_bar(surface, player)
+        self._render_xp_bar(surface, player)
+        self._render_level(surface, player)
+        self._render_stats(surface, player)
+        self._render_minimap(surface, player, fog, monsters)
+        self._render_damage_numbers(surface, camera)
+        self._render_notification(surface)
+        self._render_monster_count(surface, monsters)
+
+    def _render_hp_bar(self, surface, player):
+        x, y = 20, 20
+        w, h = 220, 22
+        panel = pygame.Surface((w + 20, h + 16), pygame.SRCALPHA)
+        panel.fill((20, 22, 32, 180))
+        pygame.draw.rect(panel, COL_UI_BORDER, (0, 0, w + 20, h + 16), 1, border_radius=6)
+        surface.blit(panel, (x - 10, y - 8))
+        pygame.draw.rect(surface, COL_HP_BG, (x, y, w, h), border_radius=4)
+        hp_ratio = max(0, player.hp / player.max_hp)
+        fill_w = int(w * hp_ratio)
+        if fill_w > 0:
+            hp_color = (255, 60, 60) if hp_ratio < 0.3 else COL_HP_BAR
+            pygame.draw.rect(surface, hp_color, (x, y, fill_w, h), border_radius=4)
+            shine = pygame.Surface((fill_w, h // 2), pygame.SRCALPHA)
+            shine.fill((255, 255, 255, 30))
+            surface.blit(shine, (x, y))
+        draw_text(surface, f"{player.hp}/{player.max_hp}", x + w // 2, y + h // 2,
+                  self.font_small, COL_WHITE, center=True)
+        draw_text(surface, "HP", x - 6, y + 1, self.font_small, COL_HP_BAR)
+
+    def _render_xp_bar(self, surface, player):
+        x, y = 20, 52
+        w, h = 220, 14
+        pygame.draw.rect(surface, COL_XP_BG, (x, y, w, h), border_radius=3)
+        xp_ratio = player.xp / max(1, player.xp_needed)
+        fill_w = int(w * min(1, xp_ratio))
+        if fill_w > 0:
+            pygame.draw.rect(surface, COL_XP_BAR, (x, y, fill_w, h), border_radius=3)
+        draw_text(surface, f"{player.xp}/{player.xp_needed}", x + w // 2, y + h // 2,
+                  self.font_small, COL_WHITE, center=True)
+
+    def _render_level(self, surface, player):
+        draw_text(surface, f"Lv.{player.level}", 250, 20, self.font_large, COL_GOLD)
+
+    def _render_stats(self, surface, player):
+        draw_text(surface, f"ATK:{player.atk}  DEF:{player.defense}",
+                  250, 52, self.font_small, COL_TEXT)
+
+    def _render_minimap(self, surface, player, fog, monsters):
+        mm_size = MINIMAP_SIZE
+        mm_x = SCREEN_WIDTH - mm_size - MINIMAP_MARGIN
+        mm_y = SCREEN_HEIGHT - mm_size - MINIMAP_MARGIN
+        panel = pygame.Surface((mm_size + 4, mm_size + 4), pygame.SRCALPHA)
+        panel.fill((20, 22, 32, 200))
+        pygame.draw.rect(panel, COL_UI_BORDER,
+                         (0, 0, mm_size + 4, mm_size + 4), 1, border_radius=4)
+        surface.blit(panel, (mm_x - 2, mm_y - 2))
+        mm_surf = pygame.Surface((mm_size, mm_size))
+        mm_surf.fill(COL_FOG)
+        view_tiles = 80
+        scale = mm_size / view_tiles
+        start_gx = player.grid_x - view_tiles // 2
+        start_gy = player.grid_y - view_tiles // 2
+        for (gx, gy) in fog.revealed:
+            mx = int((gx - start_gx) * scale)
+            my = int((gy - start_gy) * scale)
+            if 0 <= mx < mm_size and 0 <= my < mm_size:
+                mm_surf.set_at((mx, my), (60, 120, 50))
+        for m in monsters:
+            if m.alive and fog.is_revealed(m.grid_x, m.grid_y):
+                mx = int((m.grid_x - start_gx) * scale)
+                my = int((m.grid_y - start_gy) * scale)
+                if 0 <= mx < mm_size - 2 and 0 <= my < mm_size - 2:
+                    pygame.draw.rect(mm_surf, (220, 50, 50), (mx, my, 2, 2))
+        px = max(2, min(mm_size - 3, int((player.grid_x - start_gx) * scale)))
+        py = max(2, min(mm_size - 3, int((player.grid_y - start_gy) * scale)))
+        pygame.draw.rect(mm_surf, COL_WHITE, (px - 1, py - 1, 3, 3))
+        surface.blit(mm_surf, (mm_x, mm_y))
+
+    def _render_damage_numbers(self, surface, camera):
+        for dn in self.damage_numbers:
+            dn.render(surface, camera, self.font_medium)
+
+    def _render_notification(self, surface):
+        if self.notification_timer > 0 and self.notification_text:
+            alpha = min(255, int(self.notification_timer / 2))
+            notif_surf = self.font_large.render(self.notification_text, True, COL_GOLD)
+            alpha_surf = pygame.Surface(notif_surf.get_size(), pygame.SRCALPHA)
+            alpha_surf.blit(notif_surf, (0, 0))
+            alpha_surf.set_alpha(alpha)
+            surface.blit(alpha_surf, (SCREEN_WIDTH // 2 - notif_surf.get_width() // 2,
+                                      SCREEN_HEIGHT // 3))
+
+    def _render_monster_count(self, surface, monsters):
+        alive = sum(1 for m in monsters if m.alive)
+        draw_text(surface, f"Monsters: {alive}", SCREEN_WIDTH - 180, 20,
+                  self.font_small, COL_TEXT)
+
+    # ─── SCREENS ──────────────────────────────────────────────
+
+    def render_game_over(self, surface, player):
+        """Màn hình game over (background + tiêu đề)."""
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 180))
+        surface.blit(overlay, (0, 0))
+
+        draw_text(surface, "GAME OVER", SCREEN_WIDTH // 2, SCREEN_HEIGHT // 3 - 10,
+                  self.font_title, (220, 50, 50), center=True)
+        draw_text(surface, f"Level: {player.level}   XP: {player.xp}",
+                  SCREEN_WIDTH // 2, SCREEN_HEIGHT // 3 + 40,
+                  self.font_medium, COL_GOLD, center=True)
+
+    def render_menu(self, surface, title_pulse=0):
+        """Màn hình menu — background + title."""
+        surface.fill((12, 14, 22))
+
+        # Stars with twinkle
+        import random
+        rng = random.Random(42)
+        for _ in range(120):
+            x = rng.randint(0, SCREEN_WIDTH)
+            y = rng.randint(0, SCREEN_HEIGHT)
+            brightness = rng.randint(30, 130)
+            twinkle = abs(math.sin(title_pulse * rng.uniform(0.3, 1.5) + rng.random() * 6))
+            b = int(brightness * (0.5 + 0.5 * twinkle))
+            pygame.draw.circle(surface, (b, b, min(255, b + 20)), (x, y), 1)
+
+        # Title glow
+        glow_alpha = int(40 + 20 * math.sin(title_pulse * 1.5))
+        glow_surf = pygame.Surface((360, 70), pygame.SRCALPHA)
+        pygame.draw.ellipse(glow_surf, (200, 150, 50, glow_alpha), (0, 0, 360, 70))
+        surface.blit(glow_surf, (SCREEN_WIDTH // 2 - 180, SCREEN_HEIGHT // 5 - 20))
+
+        title_color = (
+            int(220 + math.sin(title_pulse) * 35),
+            int(190 + math.sin(title_pulse * 0.7) * 30),
+            int(100 + math.sin(title_pulse * 1.3) * 40),
+        )
+        # Shadow
+        draw_text(surface, "RPG ADVENTURE", SCREEN_WIDTH // 2 + 2, SCREEN_HEIGHT // 5 + 2,
+                  self.font_title, (20, 15, 10), shadow=False, center=True)
+        draw_text(surface, "RPG ADVENTURE", SCREEN_WIDTH // 2, SCREEN_HEIGHT // 5,
+                  self.font_title, title_color, shadow=False, center=True)
+
+        # Subtitle
+        sub_color = (
+            int(100 + math.sin(title_pulse * 0.5) * 20),
+            int(95 + math.sin(title_pulse * 0.5) * 15),
+            int(85 + math.sin(title_pulse * 0.5) * 15),
+        )
+        draw_text(surface, "— Save Her —",
+                  SCREEN_WIDTH // 2, SCREEN_HEIGHT // 5 + 48,
+                  self.font_small, sub_color, center=True)
+
+    def render_howtoplay(self, surface, title_pulse=0):
+        """Màn hình hướng dẫn chơi."""
+        surface.fill((12, 14, 22))
+
+        # Stars
+        import random
+        rng = random.Random(42)
+        for _ in range(80):
+            x = rng.randint(0, SCREEN_WIDTH)
+            y = rng.randint(0, SCREEN_HEIGHT)
+            brightness = rng.randint(30, 90)
+            b = int(brightness * 0.7)
+            pygame.draw.circle(surface, (b, b, b + 10), (x, y), 1)
+
+        # Title
+        draw_text(surface, "HOW TO PLAY", SCREEN_WIDTH // 2, 60,
+                  self.font_large, COL_GOLD, center=True)
+
+        # Separator
+        sep_y = 90
+        pygame.draw.line(surface, (60, 55, 50),
+                         (SCREEN_WIDTH // 2 - 200, sep_y),
+                         (SCREEN_WIDTH // 2 + 200, sep_y), 1)
+
+        # Controls list
+        controls = [
+            ("WASD / Arrows", "Di chuyển + hướng kiếm"),
+            ("Click trái", "Tấn công / Chém"),
+            ("Shift / Space", "Dash (lướt nhanh)"),
+            ("F5", "Save game"),
+            ("F9", "Load game"),
+            ("ESC", "Trở về menu"),
+        ]
+
+        start_y = 120
+        col_key_x = SCREEN_WIDTH // 2 - 140
+        col_desc_x = SCREEN_WIDTH // 2 + 20
+
+        for i, (key, desc) in enumerate(controls):
+            y = start_y + i * 38
+
+            # Key background
+            key_surf = self.font_medium.render(key, True, (255, 255, 255))
+            kw = key_surf.get_width() + 16
+            kh = 28
+            key_bg = pygame.Surface((kw, kh), pygame.SRCALPHA)
+            key_bg.fill((50, 55, 70, 180))
+            pygame.draw.rect(key_bg, (80, 85, 100), (0, 0, kw, kh), 1, border_radius=5)
+            surface.blit(key_bg, (col_key_x - kw, y - 4))
+            draw_text(surface, key, col_key_x - kw // 2, y + kh // 2 - 4,
+                      self.font_medium, (220, 215, 200), center=True)
+
+            # Description
+            draw_text(surface, desc, col_desc_x, y + 4,
+                      self.font_medium, (180, 175, 165))
+
+        # Tips section
+        tips_y = start_y + len(controls) * 38 + 30
+        pygame.draw.line(surface, (60, 55, 50),
+                         (SCREEN_WIDTH // 2 - 200, tips_y),
+                         (SCREEN_WIDTH // 2 + 200, tips_y), 1)
+
+        tips = [
+            "• Tiêu diệt quái vật để nhận XP và tăng level",
+            "• Khi level lên, HP hồi đầy và stats tăng",
+            "• Dash giúp tránh sát thương và di chuyển nhanh",
+            "• Quái vật mạnh hơn xuất hiện khi bạn lên level",
+            "• Bản đồ mở rộng khi bạn khám phá",
+        ]
+        for i, tip in enumerate(tips):
+            draw_text(surface, tip,
+                      SCREEN_WIDTH // 2, tips_y + 25 + i * 28,
+                      self.font_small, (140, 135, 125), center=True)
