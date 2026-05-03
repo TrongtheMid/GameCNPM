@@ -17,9 +17,14 @@ from world import World
 from camera import Camera
 from fog import FogOfWar
 from particles import ParticleSystem
-from ui import UI, MenuButton
+from ui import UI, MenuButton, InventoryUI
 from utils import distance
 from save_manager import SaveManager
+from inventory import Inventory
+from items import Item, ItemType
+from drop_item import DroppedItem
+from settings import MONSTER_LOOT_TABLE
+import random as _rnd
 
 
 class Game:
@@ -33,6 +38,7 @@ class Game:
     STATE_PLAYING = "playing"
     STATE_GAME_OVER = "game_over"
     STATE_HOWTOPLAY = "howtoplay"
+    STATE_PAUSED = "paused"
 
     def __init__(self):
         pygame.init()
@@ -58,26 +64,64 @@ class Game:
         # UI
         self.ui = UI()
         self.ui.init_fonts()
+        self.inv_ui = InventoryUI()
+        self.inv_ui.init_fonts()
+        self.show_inventory = False
 
         # Buttons
         self.menu_buttons = []
         self.gameover_buttons = []
         self.howtoplay_buttons = []
+        self.pause_buttons = []
         self._create_menu_buttons()
         self._create_gameover_buttons()
         self._create_howtoplay_buttons()
+        self._create_pause_buttons()
 
-    def new_game(self, same_seed=False):
-        """Bắt đầu game mới."""
+    def new_game(self, same_seed=False, keep_stats=False):
+        """Bắt đầu game mới hoặc sang thế giới mới."""
         if same_seed and hasattr(self, 'world') and self.world:
             seed = self.world.seed
         else:
             seed = random.randint(0, 999999)
             
+        # Lưu lại stats nếu cần sang thế giới mới
+        old_stats = None
+        if keep_stats and self.player:
+            old_stats = {
+                "level": self.player.level,
+                "xp": self.player.xp,
+                "hp": self.player.hp,
+                "max_hp": self.player.max_hp,
+                "atk": self.player.atk,
+                "defense": self.player.defense,
+                "speed": self.player.speed,
+                "direction": self.player.direction
+            }
+            
         self.world = World(seed)
         spawn_x, spawn_y = self.world.get_spawn_position()
+
         self.player = Player(spawn_x, spawn_y)
-        self.player.world_ref = self.world # Reference để UI/Minimap truy cập terrain
+        self.player.world_ref = self.world
+
+        # Áp dụng stats cũ nếu có
+        if old_stats:
+            self.player.level   = old_stats["level"]
+            self.player.xp      = old_stats["xp"]
+            self.player.hp      = old_stats["hp"]
+            self.player.max_hp  = old_stats["max_hp"]
+            self.player.atk     = old_stats["atk"]
+            self.player.defense = old_stats["defense"]
+            self.player.speed   = old_stats["speed"]
+            self.player.direction = old_stats["direction"]
+
+        self.inventory   = Inventory()
+        self.dropped_items = []
+        self.show_inventory = False
+        self.inv_ui.held_item = None
+        self.inv_ui.held_src  = None
+
         self.camera = Camera()
         self.fog = FogOfWar()
         self.particles = ParticleSystem()
@@ -110,6 +154,9 @@ class Game:
             elif self.state == self.STATE_GAME_OVER:
                 self._update_game_over(dt_ms)
                 self._render_game_over()
+            elif self.state == self.STATE_PAUSED:
+                self._update_paused(dt_ms)
+                self._render_paused()
             elif self.state == self.STATE_HOWTOPLAY:
                 self._update_howtoplay(dt_ms)
                 self._render_howtoplay()
@@ -144,8 +191,8 @@ class Game:
             MenuButton(cx, by + gap, bw, bh, "CONTINUE", "load_game",
                        color=(50, 120, 200), sub_text=save_sub,
                        enabled=has_save),
-            MenuButton(cx, by + gap * 2, bw, bh, "RESET MAP", "reset_map",
-                       color=(180, 70, 70), sub_text="New game on same seed"),
+            MenuButton(cx, by + gap * 2, bw, bh, "NEW WORLD", "reset_map",
+                       color=(180, 70, 70), sub_text="New layout, keep level"),
             MenuButton(cx, by + gap * 3, bw, bh, "HOW TO PLAY", "howtoplay",
                        color=(180, 140, 50)),
             MenuButton(cx, by + gap * 4, bw, bh, "QUIT", "quit",
@@ -173,11 +220,23 @@ class Game:
                        color=(80, 120, 180)),
         ]
 
+    def _create_pause_buttons(self):
+        cx = SCREEN_WIDTH // 2
+        by = SCREEN_HEIGHT // 2 - 20
+        bw, bh = 240, 48
+        gap = 56
+        self.pause_buttons = [
+            MenuButton(cx, by, bw, bh, "RESUME", "resume",
+                       color=(50, 160, 80)),
+            MenuButton(cx, by + gap, bw, bh, "MAIN MENU", "main_menu",
+                       color=(160, 60, 60)),
+        ]
+
     def _handle_menu_action(self, action):
         if action == "new_game":
             self.new_game(same_seed=False)
         elif action == "reset_map":
-            self.new_game(same_seed=True)
+            self.new_game(same_seed=False, keep_stats=True)
         elif action == "load_game":
             if SaveManager.has_save() and SaveManager.load_game(self):
                 self.ui.show_notification("GAME LOADED!", 1500)
@@ -187,6 +246,8 @@ class Game:
             self.running = False
         elif action == "retry":
             self.new_game()
+        elif action == "resume":
+            self.state = self.STATE_PLAYING
         elif action == "main_menu" or action == "back_to_menu":
             self.state = self.STATE_MENU
             self._create_menu_buttons()
@@ -199,8 +260,13 @@ class Game:
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     if self.state == self.STATE_PLAYING:
-                        self.state = self.STATE_MENU
-                        self._create_menu_buttons()
+                        if self.show_inventory:
+                            self.show_inventory = False
+                            self.inv_ui.cancel_drag(self.inventory)
+                        else:
+                            self.state = self.STATE_PAUSED
+                    elif self.state == self.STATE_PAUSED:
+                        self.state = self.STATE_PLAYING
                     elif self.state == self.STATE_GAME_OVER:
                         self.state = self.STATE_MENU
                         self._create_menu_buttons()
@@ -236,6 +302,33 @@ class Game:
                         if self.show_full_map:
                             self.ui.show_notification("WORLD MAP OPENED", 1000)
 
+                elif event.key == pygame.K_b:
+                    if self.state == self.STATE_PLAYING:
+                        self.show_inventory = not self.show_inventory
+                        if not self.show_inventory:
+                            self.inv_ui.cancel_drag(self.inventory)
+
+                elif event.key == pygame.K_q:
+                    if self.state == self.STATE_PLAYING and self.show_inventory:
+                        self._handle_inventory_drop_key()
+
+                elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3,
+                                   pygame.K_4, pygame.K_5):
+                    if self.state == self.STATE_PLAYING and not self.show_inventory:
+                        idx = event.key - pygame.K_1
+                        self.inventory.selected_hotbar = idx
+
+                elif event.key == pygame.K_f:
+                    if self.state == self.STATE_PLAYING:
+                        self._pickup_nearby_items()
+
+                elif event.key == pygame.K_e:
+                    if self.state == self.STATE_PLAYING and not self.show_inventory:
+                        idx = self.inventory.selected_hotbar
+                        notif = self.inventory.use_hotbar(idx, self.player)
+                        if notif:
+                            self.ui.show_notification(notif, 1200)
+
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if self.state == self.STATE_MENU:
                     for btn in self.menu_buttons:
@@ -255,16 +348,32 @@ class Game:
                         if action:
                             self._handle_menu_action(action)
                             break
+                elif self.state == self.STATE_PAUSED:
+                    for btn in self.pause_buttons:
+                        action = btn.handle_click(event.pos)
+                        if action:
+                            self._handle_menu_action(action)
+                            break
                 elif self.state == self.STATE_PLAYING and self.player.alive:
-                    # Tính góc từ player đến chuột
-                    mx, my = event.pos
-                    sx, sy = self.camera.apply(self.player.x, self.player.y)
-                    import math as _m
-                    atk_angle = _m.degrees(_m.atan2(my - sy, mx - sx))
-                    slash = self.player.attack_at_angle(atk_angle)
-                    if slash:
-                        self.particles.emit_slash(
-                            self.player.x, self.player.y, slash.angle)
+                    if self.show_inventory:
+                        res = self.inv_ui.handle_click(event.pos, self.inventory, self.player)
+                        if res:
+                            kind, val = res
+                            if kind == 'notif':
+                                self.ui.show_notification(val, 1200)
+                            elif kind == 'drop':
+                                self._drop_item_from_player(val)
+                                self.ui.show_notification(f"Vứt {val.name}", 1000)
+                    else:
+                        # Tính góc từ player đến chuột
+                        mx, my = event.pos
+                        sx, sy = self.camera.apply(self.player.x, self.player.y)
+                        import math as _m
+                        atk_angle = _m.degrees(_m.atan2(my - sy, mx - sx))
+                        slash = self.player.attack_at_angle(atk_angle)
+                        if slash:
+                            self.particles.emit_slash(
+                                self.player.x, self.player.y, slash.angle)
 
     # ─── MENU ──────────────────────────────────────────────
 
@@ -343,6 +452,11 @@ class Game:
 
         # Particles
         self.particles.update(dt_ms)
+
+        # Dropped items update
+        for d in self.dropped_items:
+            d.update(dt_ms, self.player.x, self.player.y)
+        self.dropped_items = [d for d in self.dropped_items if d.alive]
 
         # UI
         self.ui.update(dt_ms)
@@ -425,6 +539,8 @@ class Game:
                             self.ui.show_notification(
                                 f"LEVEL UP! Lv.{self.player.level}")
                             self.camera.add_shake(5)
+                        # Loot drop
+                        self._drop_loot(m)
             
             # Tương tác với môi trường (chặt cây, bụi rậm)
             affected_tiles = self.world.get_tiles_in_radius(slash.x, slash.y, slash.range)
@@ -455,6 +571,9 @@ class Game:
     def _render_playing(self):
         self.screen.fill((18, 20, 28))
         self.world.render(self.screen, self.camera)
+        # Dropped items
+        for d in self.dropped_items:
+            d.render(self.screen, self.camera)
         for m in self.monsters:
             if m.alive:
                 if self.camera.is_visible(m.x, m.y, m.size):
@@ -465,9 +584,68 @@ class Game:
                         self.player.grid_x, self.player.grid_y)
         self.ui.render(self.screen, self.camera, self.player,
                        self.fog, self.monsters)
-        
+        # Hotbar & buffs
+        self.inv_ui.render_hotbar(self.screen, self.inventory, self.ui.font_small)
+        self.inv_ui.render_buffs(self.screen, self.player, self.ui.font_small)
+
         if self.show_full_map:
             self.ui.render_full_map(self.screen, self.world, self.fog, self.player, self.monsters)
+
+        if self.show_inventory:
+            self.inv_ui.render(self.screen, self.inventory, self.player)
+
+    # ── loot helpers ───────────────────────────────────────────
+
+    def _drop_loot(self, monster):
+        table = MONSTER_LOOT_TABLE.get(monster.monster_type, [])
+        for item_name, chance in table:
+            if _rnd.random() < chance:
+                item_type = getattr(ItemType, item_name, None)
+                if item_type:
+                    self.dropped_items.append(
+                        DroppedItem(monster.x, monster.y, Item(item_type)))
+
+    def _pickup_nearby_items(self):
+        picked = []
+        notif  = None
+        for d in self.dropped_items:
+            if d.alive and d.can_pickup(self.player.x, self.player.y):
+                if self.inventory.add_item(d.item):
+                    d.alive = False
+                    notif   = f"Nhặt {d.item.name}!"
+                    picked.append(d)
+                else:
+                    self.ui.show_notification("Kho đồ đầy!", 1000)
+                    break
+        if notif:
+            self.ui.show_notification(notif, 1000)
+
+    def _handle_inventory_drop_key(self):
+        """Xử lý phím Q để vứt item đang hover."""
+        mouse_pos = pygame.mouse.get_pos()
+        res = self.inv_ui.get_item_at_pos(mouse_pos, self.inventory)
+        if res:
+            item, kind, key = res
+            if item:
+                # Vứt 1 cái (nếu là stack) hoặc vứt hết
+                if item.quantity > 1:
+                    to_drop = item.copy(1)
+                    item.quantity -= 1
+                else:
+                    to_drop = item
+                    if kind == 'inv':
+                        self.inventory.slots[key] = None
+                    elif kind == 'equip':
+                        self.inventory.equipment[key] = None
+                        self.player.unequip_item(to_drop)
+                
+                self._drop_item_from_player(to_drop)
+                self.ui.show_notification(f"Vứt {to_drop.name}", 1000)
+
+    def _drop_item_from_player(self, item):
+        """Tạo DroppedItem tại vị trí player."""
+        self.dropped_items.append(
+            DroppedItem(self.player.x, self.player.y, item))
 
     # ─── GAME OVER ─────────────────────────────────────────
 
@@ -481,3 +659,25 @@ class Game:
         self.ui.render_game_over(self.screen, self.player)
         for btn in self.gameover_buttons:
             btn.render(self.screen, self.ui.font_medium, self.ui.font_small)
+
+    # ─── PAUSED ───────────────────────────────────────────
+
+    def _update_paused(self, dt_ms):
+        mouse_pos = pygame.mouse.get_pos()
+        for btn in self.pause_buttons:
+            btn.update(dt_ms, mouse_pos)
+
+    def _render_paused(self):
+        self._render_playing()
+        # Semi-transparent overlay
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        self.screen.blit(overlay, (0, 0))
+        
+        # Draw PAUSED text
+        title = self.ui.font_large.render("PAUSED", True, (255, 255, 255))
+        self.screen.blit(title, (SCREEN_WIDTH // 2 - title.get_width() // 2, SCREEN_HEIGHT // 2 - 120))
+
+        for btn in self.pause_buttons:
+            btn.render(self.screen, self.ui.font_medium, self.ui.font_small)
+

@@ -112,6 +112,11 @@ class Player:
         # Dash trail effect
         self.dash_trail = []  # [(x, y, alpha), ...]
 
+        # Buffs: key -> {stat, value, duration, timer}
+        self.buffs = {}
+        self.equip_bonus = {"atk": 0, "def": 0, "regen": 0}
+        self.regen_timer = 0
+
         # Alive
         self.alive = True
 
@@ -132,6 +137,49 @@ class Player:
         half = self.size // 2
         return pygame.Rect(self.x - half, self.y - half, self.size, self.size)
 
+    # ── total stats (base + equip + buffs) ──────────────────
+    @property
+    def total_atk(self):
+        b = sum(v["value"] for v in self.buffs.values() if v["stat"] == "atk")
+        return self.atk + self.equip_bonus["atk"] + b
+
+    @property
+    def total_def(self):
+        b = sum(v["value"] for v in self.buffs.values() if v["stat"] == "def")
+        return self.defense + self.equip_bonus["def"] + b
+
+    @property
+    def total_speed(self):
+        b = sum(v["value"] for v in self.buffs.values() if v["stat"] == "speed")
+        return self.speed + b
+
+    # ── buff management ─────────────────────────────────────
+    def apply_buff(self, stat, value, duration):
+        key = f"{stat}_buff"
+        self.buffs[key] = {"stat": stat, "value": value, "duration": duration, "timer": duration}
+
+    def update_buffs(self, dt_ms):
+        for v in self.buffs.values():
+            v["timer"] -= dt_ms
+        expired = [k for k, v in self.buffs.items() if v["timer"] <= 0]
+        for k in expired:
+            del self.buffs[k]
+
+    # ── equipment callbacks ──────────────────────────────────
+    def equip_item(self, item):
+        e = item.effect
+        if e.get("type") == "equip":
+            self.equip_bonus["atk"]   += e.get("atk",   0)
+            self.equip_bonus["def"]   += e.get("def",   0)
+            self.equip_bonus["regen"] += e.get("regen", 0)
+
+    def unequip_item(self, item):
+        e = item.effect
+        if e.get("type") == "equip":
+            self.equip_bonus["atk"]   -= e.get("atk",   0)
+            self.equip_bonus["def"]   -= e.get("def",   0)
+            self.equip_bonus["regen"] -= e.get("regen", 0)
+
     def update_aim_from_movement(self):
         """Cập nhật hướng kiếm theo hướng di chuyển (WASD)."""
         if self.moving and (self.vx != 0 or self.vy != 0):
@@ -146,20 +194,21 @@ class Player:
         self.vy = 0
         self.moving = False
 
+        spd = self.total_speed
         if keys[pygame.K_w] or keys[pygame.K_UP]:
-            self.vy = -self.speed
+            self.vy = -spd
             self.direction = "up"
             self.moving = True
         if keys[pygame.K_s] or keys[pygame.K_DOWN]:
-            self.vy = self.speed
+            self.vy = spd
             self.direction = "down"
             self.moving = True
         if keys[pygame.K_a] or keys[pygame.K_LEFT]:
-            self.vx = -self.speed
+            self.vx = -spd
             self.direction = "left"
             self.moving = True
         if keys[pygame.K_d] or keys[pygame.K_RIGHT]:
-            self.vx = self.speed
+            self.vx = spd
             self.direction = "right"
             self.moving = True
 
@@ -212,7 +261,7 @@ class Player:
             self.anim_state = "attack"
             self.anim_frame = 0
             self.anim_timer = 0
-            return self.weapon.attack(self.x, self.y, aim, self.atk)
+            return self.weapon.attack(self.x, self.y, aim, self.total_atk)
         return None
 
     def take_damage(self, damage):
@@ -221,7 +270,7 @@ class Player:
             return 0
         if DASH_INVINCIBLE and self.is_dashing:
             return 0
-        actual = max(1, damage - self.defense)
+        actual = max(1, damage - self.total_def)
         self.hp -= actual
         self.invincible_timer = self.invincible_duration
         if self.hp > 0:
@@ -308,6 +357,17 @@ class Player:
             self.levelup_timer -= dt_ms
         if self.dash_cooldown > 0:
             self.dash_cooldown -= dt_ms
+
+        # Buffs
+        self.update_buffs(dt_ms)
+
+        # HP Regen từ gem
+        regen = self.equip_bonus.get("regen", 0)
+        if regen > 0 and self.hp < self.max_hp:
+            self.regen_timer += dt_ms
+            if self.regen_timer >= 1000:
+                self.regen_timer -= 1000
+                self.hp = min(self.max_hp, self.hp + regen)
 
         # Weapon update
         self.weapon.update(dt_ms)

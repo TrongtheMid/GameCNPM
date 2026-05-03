@@ -267,3 +267,66 @@ PARTICLE_LIFETIME_MAX = 800
 MINIMAP_SIZE = 160
 MINIMAP_MARGIN = 15
 MINIMAP_SCALE = 1  # pixels per tile on minimap
+
+# ─── Loot Tables ───────────────────────────────────────────
+# Format: { monster_type: [(ItemType_name, drop_chance), ...] }
+MONSTER_LOOT_TABLE = {
+    "bat": [
+        ("POTION_HP_S", 0.30),
+    ],
+    "slime": [
+        ("POTION_HP_S", 0.40),
+        ("GEM_GREEN",   0.02),
+    ],
+    "goblin": [
+        ("POTION_HP_S",  0.30),
+        ("POTION_ATK",   0.10),
+        ("SWORD_IRON",   0.05),
+    ],
+    "skeleton": [
+        ("POTION_HP_S",   0.20),
+        ("POTION_DEF",    0.10),
+        ("ARMOR_LEATHER", 0.05),
+    ],
+    "wolf": [
+        ("POTION_HP_S",  0.30),
+        ("POTION_SPEED", 0.12),
+    ],
+    "spider": [
+        ("POTION_HP_S",  0.20),
+        ("POTION_SPEED", 0.10),
+        ("GEM_GREEN",    0.03),
+    ],
+    "orc": [
+        ("POTION_HP_L",  0.20),
+        ("POTION_ATK",   0.15),
+        ("SWORD_IRON",   0.08),
+        ("ARMOR_IRON",   0.05),
+    ],
+    "demon": [
+        ("POTION_HP_L",  0.30),
+        ("POTION_ATK",   0.20),
+        ("POTION_DEF",   0.15),
+        ("SWORD_SILVER", 0.06),
+        ("GEM_RED",      0.04),
+    ],
+    "golem": [
+        ("POTION_HP_L",  0.40),
+        ("ARMOR_IRON",   0.10),
+        ("ARMOR_GOLD",   0.04),
+        ("GEM_BLUE",     0.05),
+    ],
+    "wraith": [
+        ("POTION_HP_L",  0.30),
+        ("SWORD_SILVER", 0.08),
+        ("GEM_RED",      0.06),
+        ("POTION_SPEED", 0.20),
+    ],
+    "dragon": [
+        ("POTION_HP_L",  0.50),
+        ("SWORD_GOLD",   0.10),
+        ("ARMOR_GOLD",   0.08),
+        ("GEM_RED",      0.10),
+        ("GEM_BLUE",     0.10),
+    ],
+}

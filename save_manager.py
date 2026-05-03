@@ -58,6 +58,14 @@ class SaveManager:
                     "defense": player.defense,
                     "speed": player.speed,
                     "direction": player.direction,
+                    "buffs": [[k, v["stat"], v["value"], v["duration"], v["timer"]] for k, v in player.buffs.items()],
+                },
+
+                # Inventory
+                "inventory": {
+                    "slots": [[s.item_type.name, s.quantity] if s else None for s in game.inventory.slots],
+                    "equipment": {k: [v.item_type.name, v.quantity] if v else None for k, v in game.inventory.equipment.items()},
+                    "selected_hotbar": game.inventory.selected_hotbar
                 },
 
                 # World
@@ -150,6 +158,46 @@ class SaveManager:
             game.particles = ParticleSystem()
             game.monsters = []
             game.monster_spawn_timer = 0
+            game.dropped_items = []
+            game.show_inventory = False
+            game.inv_ui.held_item = None
+            game.inv_ui.held_src = None
+
+            # Load Inventory
+            from inventory import Inventory
+            from items import Item, ItemType
+            game.inventory = Inventory()
+            inv_data = save_data.get("inventory")
+            if inv_data:
+                # Load main slots
+                slots_data = inv_data.get("slots", [])
+                for i in range(min(len(slots_data), len(game.inventory.slots))):
+                    s = slots_data[i]
+                    if s:
+                        itype = getattr(ItemType, s[0], None)
+                        if itype:
+                            game.inventory.slots[i] = Item(itype, s[1])
+                
+                # Load equipment
+                equip_data = inv_data.get("equipment", {})
+                for k, v in equip_data.items():
+                    if v and k in game.inventory.equipment:
+                        itype = getattr(ItemType, v[0], None)
+                        if itype:
+                            item = Item(itype, v[1])
+                            game.inventory.equipment[k] = item
+                            game.player.equip_item(item)
+                
+                game.inventory.selected_hotbar = inv_data.get("selected_hotbar", 0)
+
+            # Load Buffs
+            buffs_list = p_data.get("buffs", [])
+            for b in buffs_list:
+                # [key, stat, value, duration, timer]
+                if len(b) == 5:
+                    game.player.buffs[b[0]] = {
+                        "stat": b[1], "value": b[2], "duration": b[3], "timer": b[4]
+                    }
 
             # Đảm bảo chunks xung quanh player đã sinh
             game.world.ensure_chunks_around(game.player.x, game.player.y)

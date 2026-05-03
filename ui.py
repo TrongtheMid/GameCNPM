@@ -14,6 +14,7 @@ from settings import (
     TILE_TREE, TILE_DARK_GRASS, TILE_PATH, TILE_BUSH,
 )
 from utils import draw_text
+from inventory import EQUIPMENT_SLOTS, EQUIP_LABELS, HOTBAR_SIZE
 
 
 class DamageNumber:
@@ -495,3 +496,326 @@ class UI:
             draw_text(surface, tip,
                       SCREEN_WIDTH // 2, tips_y + 25 + i * 28,
                       self.font_small, (140, 135, 125), center=True)
+
+
+# ══════════════════════════════════════════════════════════════
+# Inventory UI
+# ══════════════════════════════════════════════════════════════
+
+SLOT_SIZE   = 46    # pixel size of one slot
+SLOT_GAP    = 4
+SLOT_STRIDE = SLOT_SIZE + SLOT_GAP
+
+
+class InventoryUI:
+    """Cửa sổ kho đồ kiểu Minecraft."""
+
+    def __init__(self):
+        self.font_lbl  = None
+        self.font_qty  = None
+        self.font_tip  = None
+        self.held_item = None          # item đang được cầm để drag
+        self.held_src  = None          # ('inv', idx) | ('equip', slot_name)
+        self.tooltip   = None          # (item, screen_x, screen_y)
+
+    def init_fonts(self):
+        self.font_lbl = pygame.font.SysFont("Segoe UI", 13, bold=True)
+        self.font_qty = pygame.font.SysFont("Segoe UI", 13, bold=True)
+        self.font_tip = pygame.font.SysFont("Segoe UI", 14)
+
+    # ── helpers ──────────────────────────────────────────────
+    def _panel_rect(self):
+        """Hình chữ nhật của panel kho (9 cols + equipment col + padding)."""
+        cols, rows = 9, 3
+        eq_w    = SLOT_STRIDE * 2 + 30     # 2 cột equipment
+        grid_w  = SLOT_STRIDE * cols - SLOT_GAP
+        grid_h  = SLOT_STRIDE * rows - SLOT_GAP
+        hotbar_h = SLOT_STRIDE
+        pad = 18
+        w = pad + eq_w + 16 + grid_w + pad
+        h = pad + 28 + 10 + max(SLOT_STRIDE * 2 + SLOT_STRIDE * 2, grid_h) + 14 + hotbar_h + pad
+        x = (SCREEN_WIDTH  - w) // 2
+        y = (SCREEN_HEIGHT - h) // 2
+        return pygame.Rect(x, y, w, h)
+
+    def _slot_rect_inv(self, panel, idx):
+        """Rect của ô inventory idx (0-26) bên trong panel."""
+        cols = 9
+        row = idx // cols
+        col = idx %  cols
+        eq_w = SLOT_STRIDE * 2 + 30
+        ox = panel.x + 18 + eq_w + 16 + col * SLOT_STRIDE
+        oy = panel.y + 18 + 28 + 10 + row * SLOT_STRIDE
+        return pygame.Rect(ox, oy, SLOT_SIZE, SLOT_SIZE)
+
+    def _slot_rect_equip(self, panel, slot_name):
+        order = {"weapon": 0, "body": 1, "ring": 2, "accessory": 3}
+        idx = order[slot_name]
+        row = idx // 2
+        col = idx %  2
+        ox = panel.x + 18 + col * SLOT_STRIDE
+        oy = panel.y + 18 + 28 + 10 + row * SLOT_STRIDE
+        return pygame.Rect(ox, oy, SLOT_SIZE, SLOT_SIZE)
+
+    def _slot_rect_hotbar(self, panel, idx):
+        cols = 9
+        eq_w = SLOT_STRIDE * 2 + 30
+        grid_h = SLOT_STRIDE * 3 - SLOT_GAP
+        ox = panel.x + 18 + eq_w + 16 + idx * SLOT_STRIDE
+        oy = panel.y + 18 + 28 + 10 + grid_h + 14
+        return pygame.Rect(ox, oy, SLOT_SIZE, SLOT_SIZE)
+
+    # ── draw one slot ────────────────────────────────────────
+    def _draw_slot(self, surface, rect, item=None, label=None,
+                   selected=False, highlight=False):
+        # background
+        bg  = (35, 38, 50) if not selected else (55, 65, 90)
+        bdr = (80, 85, 110) if not highlight else (200, 180, 80)
+        pygame.draw.rect(surface, bg,  rect, border_radius=5)
+        pygame.draw.rect(surface, bdr, rect, 1 if not highlight else 2, border_radius=5)
+
+        if item:
+            # icon circle
+            cx = rect.centerx
+            cy = rect.centery
+            r  = SLOT_SIZE // 2 - 6
+            pygame.draw.circle(surface, item.color,  (cx, cy), r)
+            pygame.draw.circle(surface, item.color2, (cx, cy), r - 4)
+            pygame.draw.circle(surface, (255,255,255), (cx-3, cy-4), 3)
+            # quantity
+            if item.stackable and item.quantity > 1:
+                qty = self.font_qty.render(str(item.quantity), True, (240,235,200))
+                surface.blit(qty, (rect.right - qty.get_width() - 3,
+                                   rect.bottom - qty.get_height() - 1))
+        if label:
+            lbl = self.font_lbl.render(label, True, (100, 95, 85))
+            surface.blit(lbl, (rect.x + 2, rect.y + 2))
+
+    # ── main render ──────────────────────────────────────────
+    def render(self, surface, inventory, player):
+        panel = self._panel_rect()
+
+        # Background overlay
+        ov = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        ov.fill((0, 0, 0, 130))
+        surface.blit(ov, (0, 0))
+
+        # Panel background
+        bg_surf = pygame.Surface((panel.width, panel.height), pygame.SRCALPHA)
+        bg_surf.fill((22, 24, 35, 230))
+        surface.blit(bg_surf, panel.topleft)
+        pygame.draw.rect(surface, (80, 85, 110), panel, 2, border_radius=8)
+
+        # Title
+        ttl = self.font_lbl.render("KHO ĐỒ  [B] Đóng", True, COL_GOLD)
+        surface.blit(ttl, (panel.x + 18, panel.y + 12))
+
+        # ── Equipment section ────────────────────────────────
+        eq_lbl = self.font_lbl.render("TRANG BỊ", True, (140,135,120))
+        surface.blit(eq_lbl, (panel.x + 18, panel.y + 18 + 28 - 14))
+
+        mouse = pygame.mouse.get_pos()
+        self.tooltip = None
+
+        for slot_name in EQUIPMENT_SLOTS:
+            r    = self._slot_rect_equip(panel, slot_name)
+            item = inventory.equipment[slot_name]
+            lbl  = EQUIP_LABELS[slot_name]
+            hi   = r.collidepoint(mouse)
+            self._draw_slot(surface, r, item, label=lbl[:1], highlight=hi)
+            if hi and item:
+                self.tooltip = (item, mouse[0] + 12, mouse[1] + 12)
+
+        # ── Grid section ────────────────────────────────────
+        grid_lbl = self.font_lbl.render("TÚI ĐỒ", True, (140,135,120))
+        eq_w = SLOT_STRIDE * 2 + 30
+        surface.blit(grid_lbl, (panel.x + 18 + eq_w + 16, panel.y + 18 + 28 - 14))
+
+        for idx in range(27):
+            r    = self._slot_rect_inv(panel, idx)
+            item = inventory.slots[idx]
+            sel  = (idx < inventory.hotbar_size and
+                    idx == inventory.selected_hotbar)
+            hi   = r.collidepoint(mouse)
+            self._draw_slot(surface, r, item, selected=sel, highlight=hi)
+            if hi and item:
+                self.tooltip = (item, mouse[0] + 12, mouse[1] + 12)
+            # hotbar number
+            if idx < inventory.hotbar_size:
+                num = self.font_qty.render(str(idx + 1), True, (100, 95, 85))
+                surface.blit(num, (r.x + 3, r.y + 3))
+
+        # ── Hotbar row label ─────────────────────────────────
+        hotbar_lbl = self.font_lbl.render("HOTBAR", True, (140,135,120))
+        h0 = self._slot_rect_hotbar(panel, 0)
+        surface.blit(hotbar_lbl, (h0.x, h0.y - 14))
+        for idx in range(HOTBAR_SIZE):
+            r    = self._slot_rect_hotbar(panel, idx)
+            item = inventory.slots[idx]
+            sel  = (idx == inventory.selected_hotbar)
+            hi   = r.collidepoint(mouse)
+            self._draw_slot(surface, r, item, selected=sel, highlight=hi)
+            if hi and item:
+                self.tooltip = (item, mouse[0] + 12, mouse[1] + 12)
+            num = self.font_qty.render(str(idx + 1), True, (160,155,130))
+            surface.blit(num, (r.x + 3, r.y + 3))
+
+        # ── Held item (drag) ─────────────────────────────────
+        if self.held_item:
+            mx, my = mouse
+            r = SLOT_SIZE // 2 - 6
+            pygame.draw.circle(surface, self.held_item.color,  (mx, my), r)
+            pygame.draw.circle(surface, self.held_item.color2, (mx, my), r - 4)
+
+        # ── Tooltip ──────────────────────────────────────────
+        if self.tooltip:
+            self._draw_tooltip(surface, *self.tooltip)
+
+    def _draw_tooltip(self, surface, item, tx, ty):
+        pad   = 8
+        name_s = self.font_lbl.render(item.name, True, COL_GOLD)
+        desc_s = self.font_tip.render(item.desc, True, (200, 195, 180))
+        w = max(name_s.get_width(), desc_s.get_width()) + pad * 2
+        h = name_s.get_height() + desc_s.get_height() + pad * 2 + 4
+        tx = min(tx, SCREEN_WIDTH  - w - 4)
+        ty = min(ty, SCREEN_HEIGHT - h - 4)
+        bg = pygame.Surface((w, h), pygame.SRCALPHA)
+        bg.fill((20, 22, 34, 220))
+        surface.blit(bg, (tx, ty))
+        pygame.draw.rect(surface, (80, 85, 110), (tx, ty, w, h), 1, border_radius=4)
+        surface.blit(name_s, (tx + pad, ty + pad))
+        surface.blit(desc_s, (tx + pad, ty + pad + name_s.get_height() + 4))
+
+    # ── click handling ───────────────────────────────────────
+    def handle_click(self, pos, inventory, player):
+        """Xử lý click chuột trong cửa sổ inventory.
+        Trả về ('notif', msg) hoặc ('drop', item) hoặc None."""
+        panel = self._panel_rect()
+        
+        if not panel.collidepoint(pos):
+            if self.held_item:
+                item = self.held_item
+                self.held_item = None
+                self.held_src = None
+                return ('drop', item)
+            return None
+
+        # click inventory slot
+        for idx in range(27):
+            r = self._slot_rect_inv(panel, idx)
+            if r.collidepoint(pos):
+                item = inventory.slots[idx]
+                if self.held_item is None:
+                    if item:
+                        self.held_item = item
+                        self.held_src  = ('inv', idx)
+                        inventory.slots[idx] = None
+                else:
+                    # thả vào slot
+                    inventory.slots[idx] = self.held_item
+                    self.held_item = item  # hoán đổi (item cũ trở thành held)
+                    if self.held_item is None:
+                        self.held_src = None
+                return None
+
+        # click equipment slot
+        for slot_name in EQUIPMENT_SLOTS:
+            r = self._slot_rect_equip(panel, slot_name)
+            if r.collidepoint(pos):
+                if self.held_item is None:
+                    # tháo trang bị
+                    res = inventory.unequip_slot(slot_name, player)
+                    return ('notif', res) if res else None
+                else:
+                    # trang bị held_item nếu đúng slot
+                    if self.held_item.slot == slot_name:
+                        old = inventory.equipment[slot_name]
+                        if old:
+                            player.unequip_item(old)
+                        inventory.equipment[slot_name] = self.held_item
+                        player.equip_item(self.held_item)
+                        self.held_item = old
+                        self.held_src  = None if old is None else self.held_src
+                        return ('notif', f"Trang bị {inventory.equipment[slot_name].name}!")
+                return None
+
+        # click hotbar slot trong panel
+        for idx in range(HOTBAR_SIZE):
+            r = self._slot_rect_hotbar(panel, idx)
+            if r.collidepoint(pos):
+                item = inventory.slots[idx]
+                if self.held_item is None:
+                    if item:
+                        self.held_item = item
+                        self.held_src  = ('inv', idx)
+                        inventory.slots[idx] = None
+                else:
+                    inventory.slots[idx] = self.held_item
+                    self.held_item = item
+                    if self.held_item is None:
+                        self.held_src = None
+                return None
+
+        return None
+
+    def cancel_drag(self, inventory):
+        """Hủy drag, trả item về slot cũ."""
+        if self.held_item and self.held_src:
+            kind, key = self.held_src
+            if kind == 'inv':
+                inventory.slots[key] = self.held_item
+        self.held_item = None
+        self.held_src  = None
+
+    def get_item_at_pos(self, pos, inventory):
+        """Lấy (item, type, key) tại vị trí chuột để xử lý phím tắt (phím Q)."""
+        panel = self._panel_rect()
+        if not panel.collidepoint(pos):
+            return None
+        for idx in range(27):
+            if self._slot_rect_inv(panel, idx).collidepoint(pos):
+                return (inventory.slots[idx], 'inv', idx)
+        for slot_name in EQUIPMENT_SLOTS:
+            if self._slot_rect_equip(panel, slot_name).collidepoint(pos):
+                return (inventory.equipment[slot_name], 'equip', slot_name)
+        return None
+
+    # ── hotbar HUD (always visible) ──────────────────────────
+    def render_hotbar(self, surface, inventory, font_small):
+        """Hotbar luôn hiển thị ở đáy màn hình."""
+        n    = inventory.hotbar_size
+        total_w = n * SLOT_STRIDE - SLOT_GAP
+        ox  = (SCREEN_WIDTH - total_w) // 2
+        oy  = SCREEN_HEIGHT - SLOT_SIZE - 12
+
+        for idx in range(n):
+            r    = pygame.Rect(ox + idx * SLOT_STRIDE, oy, SLOT_SIZE, SLOT_SIZE)
+            item = inventory.slots[idx]
+            sel  = (idx == inventory.selected_hotbar)
+            self._draw_slot(surface, r, item, selected=sel)
+            num = font_small.render(str(idx + 1), True,
+                                    (220,210,150) if sel else (100,95,85))
+            surface.blit(num, (r.x + 3, r.y + 3))
+
+    # ── buff timers HUD ──────────────────────────────────────
+    def render_buffs(self, surface, player, font_small):
+        """Hiển thị các buff đang active dưới dạng icon nhỏ."""
+        if not player.buffs:
+            return
+        colors = {"atk": (220,110,30), "def": (50,110,210), "speed": (50,200,160)}
+        labels = {"atk": "ATK", "def": "DEF", "speed": "SPD"}
+        x = 20
+        y = SCREEN_HEIGHT - SLOT_SIZE - 12 - 28
+        for key, buff in player.buffs.items():
+            stat    = buff["stat"]
+            ratio   = buff["timer"] / buff["duration"]
+            col     = colors.get(stat, (200,200,200))
+            lbl_str = f"+{buff['value']} {labels.get(stat,stat)}"
+            # bar
+            bar_w = 70
+            pygame.draw.rect(surface, (30,30,40), (x, y, bar_w, 16), border_radius=4)
+            pygame.draw.rect(surface, col, (x, y, int(bar_w * ratio), 16), border_radius=4)
+            txt = font_small.render(lbl_str, True, (240,235,200))
+            surface.blit(txt, (x + 4, y + 1))
+            x += bar_w + 6
+
