@@ -17,7 +17,7 @@ from settings import (
 )
 
 class DecorManager:
-    _images = {'tree': [], 'stones': [], 'greenery': []}
+    _images = {'tree': [], 'stones': [], 'greenery': [], 'floor': []}
     _loaded = False
     
     @classmethod
@@ -30,7 +30,8 @@ class DecorManager:
         folder_map = {
             'tree': 'tree',
             'bush': 'greenery',
-            'rock': 'stones'
+            'rock': 'stones',
+            'grass': 'floor'
         }
         
         for folder_name, category in folder_map.items():
@@ -39,26 +40,28 @@ class DecorManager:
             
             for f in os.listdir(folder_path):
                 if not f.endswith('.png'): continue
+                if category == 'floor' and f == 'grass2.png': continue # Bỏ grass2 theo yêu cầu
                 path = os.path.join(folder_path, f)
                 try:
                     img = pygame.image.load(path).convert_alpha()
                     w, h = img.get_size()
                     
                     if category == 'tree':
-                        # Cây to cao (cao 160px)
-                        scale = 160.0 / h
-                        img = pygame.transform.smoothscale(img, (int(w * scale), 160))
+                        # Cây tính là hình vuông 80x80
+                        img = pygame.transform.smoothscale(img, (80, 80))
                         cls._images['tree'].append(img)
                     elif category == 'stones':
-                        # Đá nằm gọn trong tile (48x48)
-                        scale = 48.0 / max(w, h)
-                        img = pygame.transform.smoothscale(img, (int(w * scale), int(h * scale)))
+                        # Đá chỉnh lại thành 64x64 (hơi to hơn tile một chút)
+                        img = pygame.transform.smoothscale(img, (64, 64))
                         cls._images['stones'].append(img)
                     elif category == 'greenery':
-                        # Bụi rậm/Hoa nằm gọn trong tile (48x48)
-                        scale = 48.0 / max(w, h)
-                        img = pygame.transform.smoothscale(img, (int(w * scale), int(h * scale)))
+                        # Bụi cỏ trở lại 40x40
+                        img = pygame.transform.smoothscale(img, (40, 40))
                         cls._images['greenery'].append(img)
+                    elif category == 'floor':
+                        # Sàn cỏ (khớp với tile size)
+                        img = pygame.transform.smoothscale(img, (TILE_SIZE, TILE_SIZE))
+                        cls._images['floor'].append(img)
                 except Exception as e:
                     print(f"Lỗi load decor {folder_name}/{f}: {e}")
                     
@@ -174,7 +177,12 @@ class Tile:
         return surf, -gx, -gy
 
     def _draw_grass(self, surf, rng, base_color, alt_color):
-        """Vẽ tile cỏ với variation tự nhiên."""
+        """Vẽ tile cỏ: ưu tiên dùng asset grass1/grass2, nếu không có thì fallback."""
+        floor_img = DecorManager.get_decor('floor', rng)
+        if floor_img:
+            surf.blit(floor_img, (0, 0))
+            return
+
         surf.fill(base_color)
         # Thêm variation nhỏ
         for _ in range(rng.randint(3, 6)):

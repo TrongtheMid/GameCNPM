@@ -132,6 +132,7 @@ class SaveManager:
             game.player.defense = p_data["defense"]
             game.player.speed = p_data["speed"]
             game.player.direction = p_data["direction"]
+            game.player.world_ref = game.world # Reference cho UI/Minimap
 
             # Camera
             game.camera = Camera()

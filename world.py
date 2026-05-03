@@ -142,11 +142,11 @@ class World:
             # Đồng cỏ & Rừng
             # moisture quyết định "vùng" có cây, detail quyết định "mật độ" và tạo lỗ hổng
             if moisture > 0.2:
-                if detail > 0.1: # Tạo khóm cây dày nhưng có lỗ hổng khi detail <= 0
+                if detail > -0.2: # Cây rất dày (trước là 0.4)
                     return TILE_TREE
-                elif detail > -0.1: # Gần cây mọc thêm bụi rậm
+                elif detail > -0.4: # Bụi rậm
                     return TILE_BUSH
-                elif detail > -0.2 and moisture > 0.5: # Vùng cực ẩm thì cây dày hơn nữa
+                elif detail > -0.5 and moisture > 0.4: # Vùng ẩm cây cực dày
                     return TILE_TREE
             
             # Hoa xuất hiện ở những nơi không có cây/bụi
@@ -159,7 +159,7 @@ class World:
             # Đồi - Cây và Đá đan xen
             if detail > 0.2:
                 return TILE_STONE
-            elif moisture > 0.1 and detail > -0.2:
+            elif moisture > 0.1 and detail > -0.2: # Cây dày hơn trên đồi
                 return TILE_TREE
             return TILE_DARK_GRASS
         else:

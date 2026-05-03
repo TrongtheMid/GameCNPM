@@ -53,6 +53,7 @@ class Game:
         self.particles = None
         self.monsters = []
         self.monster_spawn_timer = 0
+        self.show_full_map = False # Toggle map toàn bản đồ
 
         # UI
         self.ui = UI()
@@ -76,6 +77,7 @@ class Game:
         self.world = World(seed)
         spawn_x, spawn_y = self.world.get_spawn_position()
         self.player = Player(spawn_x, spawn_y)
+        self.player.world_ref = self.world # Reference để UI/Minimap truy cập terrain
         self.camera = Camera()
         self.fog = FogOfWar()
         self.particles = ParticleSystem()
@@ -227,6 +229,12 @@ class Game:
                                 math.degrees(math.atan2(self.player.dash_vy,
                                                         self.player.dash_vx)),
                                 color=(100, 180, 255), count=8)
+                
+                elif event.key == pygame.K_m:
+                    if self.state == self.STATE_PLAYING:
+                        self.show_full_map = not self.show_full_map
+                        if self.show_full_map:
+                            self.ui.show_notification("WORLD MAP OPENED", 1000)
 
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if self.state == self.STATE_MENU:
@@ -350,10 +358,7 @@ class Game:
         if alive_count >= MAX_MONSTERS:
             return
 
-        available_types = [
-            name for name, stats in MONSTER_TYPES.items()
-            if stats["min_level"] <= self.player.level
-        ]
+        available_types = list(MONSTER_TYPES.keys()) # Mở khóa tất cả quái vật từ level 1
         if not available_types:
             available_types = ["slime"]
 
@@ -453,13 +458,16 @@ class Game:
         for m in self.monsters:
             if m.alive:
                 if self.camera.is_visible(m.x, m.y, m.size):
-                    m.render(self.screen, self.camera)
+                    m.render(self.screen, self.camera, self.ui.font_small)
         self.player.render(self.screen, self.camera)
         self.particles.render(self.screen, self.camera)
         self.fog.render(self.screen, self.camera,
                         self.player.grid_x, self.player.grid_y)
         self.ui.render(self.screen, self.camera, self.player,
                        self.fog, self.monsters)
+        
+        if self.show_full_map:
+            self.ui.render_full_map(self.screen, self.world, self.fog, self.player, self.monsters)
 
     # ─── GAME OVER ─────────────────────────────────────────
 

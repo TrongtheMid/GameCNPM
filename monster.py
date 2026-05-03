@@ -180,7 +180,7 @@ class Monster:
         self.attack_cooldown = self.attack_interval
         return self.atk
 
-    def render(self, surface, camera):
+    def render(self, surface, camera, font=None):
         """Vẽ quái vật — delegate sang MonsterSpriteManager."""
         if not self.alive:
             return
@@ -194,6 +194,14 @@ class Monster:
             surface, self.monster_type, sx, sy, half,
             self.color, self.color2, self.anim_timer, flash
         )
+
+        # Vẽ tên quái vật
+        if font:
+            name_text = self.monster_type.capitalize()
+            # Bóng đổ cho chữ
+            from utils import draw_text
+            draw_text(surface, name_text, sx, sy - half - 22, font, (20, 20, 30), center=True)
+            draw_text(surface, name_text, sx - 1, sy - half - 23, font, (240, 240, 240), center=True)
 
         # HP bar (luôn vẽ bằng code)
         if self.hp < self.max_hp:

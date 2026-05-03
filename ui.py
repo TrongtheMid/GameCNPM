@@ -10,6 +10,8 @@ from settings import (
     COL_UI_BORDER, COL_TEXT, COL_TEXT_SHADOW, COL_GOLD,
     COL_WHITE, COL_BLACK, COL_FOG,
     MINIMAP_SIZE, MINIMAP_MARGIN, WORLD_WIDTH, WORLD_HEIGHT,
+    TILE_GRASS, TILE_STONE, TILE_WATER, TILE_FLOWER,
+    TILE_TREE, TILE_DARK_GRASS, TILE_PATH, TILE_BUSH,
 )
 from utils import draw_text
 
@@ -235,20 +237,55 @@ class UI:
         surface.blit(panel, (mm_x - 2, mm_y - 2))
         mm_surf = pygame.Surface((mm_size, mm_size))
         mm_surf.fill(COL_FOG)
+        
+        # Color mapping cho minimap
+        color_map = {
+            TILE_GRASS: (76, 145, 65),
+            TILE_STONE: (100, 100, 110),
+            TILE_WATER: (60, 110, 180),
+            TILE_FLOWER: (200, 80, 80),
+            TILE_TREE: (40, 100, 45),
+            TILE_DARK_GRASS: (50, 90, 40),
+            TILE_PATH: (140, 120, 90),
+            TILE_BUSH: (60, 130, 55)
+        }
+
         view_tiles = 80
         scale = mm_size / view_tiles
         start_gx = player.grid_x - view_tiles // 2
         start_gy = player.grid_y - view_tiles // 2
+        
         for (gx, gy) in fog.revealed:
             mx = int((gx - start_gx) * scale)
             my = int((gy - start_gy) * scale)
             if 0 <= mx < mm_size and 0 <= my < mm_size:
-                mm_surf.set_at((mx, my), (60, 120, 50))
+                tile = player.world_ref.get_tile(gx, gy) if hasattr(player, 'world_ref') else None
+                # Để tối ưu, ta có thể lấy màu từ world noise trực tiếp hoặc cache
+                # Ở đây ta lấy từ tile object (đã được sinh khi reveal)
+                # Tuy nhiên UI.render không nhận world trực tiếp, ta sẽ truyền thêm world vào render_minimap hoặc dùng player.world
+                # Hiện tại player không có world_ref, tôi sẽ sửa UI.render để nhận world.
+                pass 
+        
+        # Sửa lại: Render terrain bằng cách lặp qua các tiles trong vùng nhìn thấy của minimap
+        for gy_offset in range(view_tiles):
+            for gx_offset in range(view_tiles):
+                gx = start_gx + gx_offset
+                gy = start_gy + gy_offset
+                if fog.is_revealed(gx, gy):
+                    mx = int(gx_offset * scale)
+                    my = int(gy_offset * scale)
+                    tile = player.world_ref.get_tile(gx, gy) if hasattr(player, 'world_ref') else None
+                    # Fallback nếu không có world_ref
+                    color = (60, 120, 50)
+                    if tile:
+                        color = color_map.get(tile.tile_type, (60, 120, 50))
+                    mm_surf.set_at((mx, my), color)
+
         for m in monsters:
             if m.alive and fog.is_revealed(m.grid_x, m.grid_y):
                 mx = int((m.grid_x - start_gx) * scale)
                 my = int((m.grid_y - start_gy) * scale)
-                if 0 <= mx < mm_size - 2 and 0 <= my < mm_size - 2:
+                if 0 <= mx < mm_size - 1 and 0 <= my < mm_size - 1:
                     pygame.draw.rect(mm_surf, (220, 50, 50), (mx, my, 2, 2))
         px = max(2, min(mm_size - 3, int((player.grid_x - start_gx) * scale)))
         py = max(2, min(mm_size - 3, int((player.grid_y - start_gy) * scale)))
@@ -273,6 +310,61 @@ class UI:
         alive = sum(1 for m in monsters if m.alive)
         draw_text(surface, f"Monsters: {alive}", SCREEN_WIDTH - 180, 20,
                   self.font_small, COL_TEXT)
+
+    def render_full_map(self, surface, world, fog, player, monsters):
+        """Render bản đồ thu nhỏ toàn thế giới."""
+        # Overlay background
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 200))
+        surface.blit(overlay, (0, 0))
+
+        # Map dimensions
+        map_w = WORLD_WIDTH * 3 # 200 * 3 = 600
+        map_h = WORLD_HEIGHT * 3 # 200 * 3 = 600
+        mx = (SCREEN_WIDTH - map_w) // 2
+        my = (SCREEN_HEIGHT - map_h) // 2
+
+        # Border
+        pygame.draw.rect(surface, COL_UI_BORDER, (mx - 4, my - 4, map_w + 8, map_h + 8), 2, border_radius=10)
+        
+        map_surf = pygame.Surface((map_w, map_h))
+        map_surf.fill((10, 12, 20))
+
+        color_map = {
+            TILE_GRASS: (76, 145, 65),
+            TILE_STONE: (100, 100, 110),
+            TILE_WATER: (60, 110, 180),
+            TILE_FLOWER: (200, 80, 80),
+            TILE_TREE: (40, 100, 45),
+            TILE_DARK_GRASS: (50, 90, 40),
+            TILE_PATH: (140, 120, 90),
+            TILE_BUSH: (60, 130, 55)
+        }
+
+        # Render terrain (chỉ render tiles đã revealed)
+        for gy in range(WORLD_HEIGHT):
+            for gx in range(WORLD_WIDTH):
+                if fog.is_revealed(gx, gy):
+                    tile = world.get_tile(gx, gy)
+                    if tile:
+                        color = color_map.get(tile.tile_type, (60, 120, 50))
+                        pygame.draw.rect(map_surf, color, (gx * 3, gy * 3, 3, 3))
+                else:
+                    # Chỗ chưa khám phá vẽ xám tối
+                    pygame.draw.rect(map_surf, (20, 22, 30), (gx * 3, gy * 3, 3, 3))
+
+        # Monsters
+        for m in monsters:
+            if m.alive and fog.is_revealed(m.grid_x, m.grid_y):
+                pygame.draw.rect(map_surf, (220, 50, 50), (m.grid_x * 3, m.grid_y * 3, 3, 3))
+        
+        # Player
+        pygame.draw.rect(map_surf, COL_WHITE, (player.grid_x * 3 - 1, player.grid_y * 3 - 1, 5, 5))
+        
+        surface.blit(map_surf, (mx, my))
+        
+        draw_text(surface, "WORLD MAP", SCREEN_WIDTH // 2, my - 40, self.font_large, COL_GOLD, center=True)
+        draw_text(surface, "Press 'M' to close", SCREEN_WIDTH // 2, my + map_h + 30, self.font_small, COL_TEXT, center=True)
 
     # ─── SCREENS ──────────────────────────────────────────────
 
